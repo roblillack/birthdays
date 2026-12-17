@@ -164,27 +164,26 @@ impl Birthday {
         u32::from(self.month) == date.month() && u32::from(self.day) == date.day()
     }
 
+    /// Like `Display`, plus the age the person turns in `year` if known.
     fn format_for_year(&self, year: i32) -> String {
-        let age = match self.age_in(year) {
-            Some(age) => format!(" ({age})"),
-            None => String::new(),
-        };
-
-        format!(
-            "{}-{:02}-{:02} {}{}",
-            format_year(self.year),
-            self.month,
-            self.day,
-            self.name,
-            age,
-        )
+        match self.age_in(year) {
+            Some(age) => format!("{self} ({age})"),
+            None => self.to_string(),
+        }
     }
 }
 
+/// Formats as `YYYY-MM-DD Name`, with `xxxx` for an unknown year.
 impl fmt::Display for Birthday {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let now = Local::now().naive_local().date();
-        write!(f, "{}", self.format_for_year(now.year()))
+        write!(
+            f,
+            "{}-{:02}-{:02} {}",
+            format_year(self.year),
+            self.month,
+            self.day,
+            self.name
+        )
     }
 }
 
@@ -238,6 +237,12 @@ mod tests {
         assert!("99999 10 08 Too Large".parse::<Birthday>().is_err());
         assert!("1850 10 08 Too Early".parse::<Birthday>().is_err());
         assert!("John 10 08 Doe".parse::<Birthday>().is_err());
+    }
+
+    #[test]
+    fn it_displays_without_age() {
+        let birthday: Birthday = "1981 10 08 Rob Lillack".parse().unwrap();
+        assert_eq!(birthday.to_string(), "1981-10-08 Rob Lillack");
     }
 
     #[test]
