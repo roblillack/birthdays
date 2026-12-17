@@ -2,8 +2,7 @@ use chrono::{Datelike, Local};
 use std::cmp::{max, min, Ordering, Reverse};
 use std::fmt;
 use std::fs::File;
-use std::io::{self, BufRead};
-use std::path::Path;
+use std::io::{self, BufRead, BufReader};
 use std::str::FromStr;
 use thiserror::Error;
 
@@ -228,13 +227,59 @@ mod tests {
     }
 
     #[test]
+    fn it_keeps_valid_lines_and_reports_invalid_ones() {
+        let input =
+            "# comment\n1990 12 31 John Doe\n\n1990 13 31 Bad Month\n  \n???? 12 24 Jesus Christ\n";
+        let list = parse_birthdays(input.as_bytes()).unwrap();
+        let names: Vec<&str> = list.birthdays.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["John Doe", "Jesus Christ"]);
+        assert_eq!(list.invalid_lines.len(), 1);
+        assert_eq!(list.invalid_lines[0].line_number, 4);
+    }
+
+    #[test]
     fn it_skips_calculating_age_for_entries_without_years() {
         let birthday: Birthday = "???? 12 24 Jesus Christ".parse().unwrap();
         assert_eq!(birthday.format_for_year(2023), "xxxx-12-24 Jesus Christ");
     }
 }
 
-fn read_birthdays() -> Result<Vec<Birthday>, BirthdayError> {
+/// A line of the birthday file that could not be parsed.
+#[derive(Error, Debug)]
+#[error("line {line_number}: {error}")]
+struct InvalidLine {
+    line_number: usize,
+    error: BirthdayError,
+}
+
+#[derive(Debug, Default)]
+struct BirthdayList {
+    birthdays: Vec<Birthday>,
+    invalid_lines: Vec<InvalidLine>,
+}
+
+/// Parses one birthday per line, skipping blank lines and `#` comments.
+/// Lines that fail to parse are collected instead of aborting the whole list.
+fn parse_birthdays(reader: impl BufRead) -> Result<BirthdayList, BirthdayError> {
+    let mut list = BirthdayList::default();
+    for (index, line) in reader.lines().enumerate() {
+        let line = line?;
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        match line.parse() {
+            Ok(birthday) => list.birthdays.push(birthday),
+            Err(error) => list.invalid_lines.push(InvalidLine {
+                line_number: index + 1,
+                error,
+            }),
+        }
+    }
+    Ok(list)
+}
+
+fn read_birthdays() -> Result<BirthdayList, BirthdayError> {
     let filename = home::home_dir()
         .ok_or_else(|| {
             BirthdayError::Io(io::Error::new(
@@ -244,9 +289,7 @@ fn read_birthdays() -> Result<Vec<Birthday>, BirthdayError> {
         })?
         .join("birthdays");
 
-    read_lines(filename)?
-        .map(|line| line?.parse::<Birthday>())
-        .collect()
+    parse_birthdays(BufReader::new(File::open(filename)?))
 }
 
 enum Row<'a> {
@@ -263,7 +306,12 @@ fn format_today_marker(today: chrono::NaiveDate) -> String {
 
 fn main() {
     let mut birthdays = match read_birthdays() {
-        Ok(birthdays) => birthdays,
+        Ok(list) => {
+            for invalid in &list.invalid_lines {
+                eprintln!("Skipping invalid entry in birthday file, {invalid}");
+            }
+            list.birthdays
+        }
         Err(e) => {
             eprintln!("Error reading birthdays: {}", e);
             Vec::new()
@@ -298,11 +346,4 @@ fn main() {
             Row::Birthday(birthday) => println!("{}", birthday.format_for_year(year)),
         }
     }
-}
-
-// The output is wrapped in a Result to allow matching on errors
-// Returns an Iterator to the Reader of the lines of the file.
-fn read_lines<P: AsRef<Path>>(filename: P) -> io::Result<io::Lines<io::BufReader<File>>> {
-    let file = File::open(filename)?;
-    Ok(io::BufReader::new(file).lines())
 }
