@@ -29,6 +29,10 @@ const BOLD: &str = "\x1b[1m";
 const HIGHLIGHT_START: &str = "\x1b[7m";
 const HIGHLIGHT_END: &str = "\x1b[m";
 const UNKNOWN_YEAR: &str = "xxxx";
+/// Characters that stand for unknown digits of the year, e.g. `????`, `19xx` or `-`.
+const UNKNOWN_YEAR_CHARS: &[char] = &['?', 'x', 'X', '-'];
+const MIN_YEAR: u16 = 1900;
+const MAX_YEAR: u16 = 2100;
 const MIN_MONTH: u8 = 1;
 const MAX_MONTH: u8 = 12;
 const MIN_DAY: u8 = 1;
@@ -61,6 +65,25 @@ impl PartialOrd for Birthday {
     }
 }
 
+/// Parses a four-digit year, or a placeholder like `????` or `19xx` for an
+/// unknown year. Anything else is an error rather than silently unknown.
+fn parse_year(s: &str) -> Result<Option<u16>, BirthdayError> {
+    let invalid = || BirthdayError::InvalidYear(s.to_string());
+    if s.chars().all(|c| c.is_ascii_digit()) {
+        match s.parse::<u16>() {
+            Ok(year) if (MIN_YEAR..=MAX_YEAR).contains(&year) => Ok(Some(year)),
+            _ => Err(invalid()),
+        }
+    } else if s
+        .chars()
+        .all(|c| c.is_ascii_digit() || UNKNOWN_YEAR_CHARS.contains(&c))
+    {
+        Ok(None)
+    } else {
+        Err(invalid())
+    }
+}
+
 impl FromStr for Birthday {
     type Err = BirthdayError;
 
@@ -70,15 +93,7 @@ impl FromStr for Birthday {
         let year_str = iter
             .next()
             .ok_or(BirthdayError::InvalidYear("missing".to_string()))?;
-        let year;
-        if let Ok(y) = year_str.parse::<u16>() {
-            if y < 1900 || y > 2100 {
-                return Err(BirthdayError::InvalidYear(year_str.to_string()));
-            }
-            year = Some(y)
-        } else {
-            year = None
-        }
+        let year = parse_year(year_str)?;
 
         let month_str = iter
             .next()
@@ -185,6 +200,15 @@ mod tests {
 
         assert!("19xx 10 08 Rob Lillack".parse::<Birthday>().is_ok());
         assert!("- 10 08 Rob Lillack".parse::<Birthday>().is_ok());
+        assert!("xxxx 10 08 Rob Lillack".parse::<Birthday>().is_ok());
+    }
+
+    #[test]
+    fn it_rejects_malformed_years() {
+        assert!("19S1 10 08 Typo".parse::<Birthday>().is_err());
+        assert!("99999 10 08 Too Large".parse::<Birthday>().is_err());
+        assert!("1850 10 08 Too Early".parse::<Birthday>().is_err());
+        assert!("John 10 08 Doe".parse::<Birthday>().is_err());
     }
 
     #[test]
