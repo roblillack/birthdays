@@ -206,14 +206,9 @@ fn read_birthdays() -> Result<Vec<Birthday>, BirthdayError> {
         })?
         .join("birthdays");
 
-    let lines = read_lines(filename)?;
-
-    let birthdays: Result<Vec<Birthday>, BirthdayError> = lines
-        .filter_map(|line| line.ok())
-        .map(|line| line.parse::<Birthday>())
-        .collect();
-
-    birthdays
+    read_lines(filename)?
+        .map(|line| line?.parse::<Birthday>())
+        .collect()
 }
 
 fn main() {
