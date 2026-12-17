@@ -3,25 +3,40 @@ use std::cmp::{max, min, Ordering, Reverse};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
+use std::path::PathBuf;
 use std::str::FromStr;
 use thiserror::Error;
 
+/// Why a line of the birthday file could not be parsed.
 #[derive(Error, Debug)]
-enum BirthdayError {
-    #[error("Missing or invalid year: {0}")]
+enum ParseError {
+    #[error("Missing year")]
+    MissingYear,
+    #[error("Invalid year: {0}")]
     InvalidYear(String),
-    #[error("Missing or invalid month: {0}")]
+    #[error("Missing month")]
+    MissingMonth,
+    #[error("Invalid month: {0}")]
     InvalidMonth(String),
-    #[error("Missing or invalid day: {0}")]
-    InvalidDay(String),
     #[error("Month must be between 1 and 12, got: {0}")]
     MonthOutOfRange(u8),
+    #[error("Missing day")]
+    MissingDay,
+    #[error("Invalid day: {0}")]
+    InvalidDay(String),
     #[error("No such date: {0}")]
     NoSuchDate(String),
     #[error("Missing name")]
     MissingName,
-    #[error("IO error: {0}")]
-    Io(#[from] io::Error),
+}
+
+/// Why the birthday file could not be read.
+#[derive(Error, Debug)]
+enum ReadError {
+    #[error("Home directory not found")]
+    NoHomeDir,
+    #[error("Cannot read {}: {source}", path.display())]
+    Io { path: PathBuf, source: io::Error },
 }
 
 const TODAY_MARKER: &str = "*** TODAY ***";
@@ -74,8 +89,8 @@ fn format_year(year: Option<u16>) -> String {
 
 /// Parses a four-digit year, or a placeholder like `????` or `19xx` for an
 /// unknown year. Anything else is an error rather than silently unknown.
-fn parse_year(s: &str) -> Result<Option<u16>, BirthdayError> {
-    let invalid = || BirthdayError::InvalidYear(s.to_string());
+fn parse_year(s: &str) -> Result<Option<u16>, ParseError> {
+    let invalid = || ParseError::InvalidYear(s.to_string());
     if s.chars().all(|c| c.is_ascii_digit()) {
         match s.parse::<u16>() {
             Ok(year) if (MIN_YEAR..=MAX_YEAR).contains(&year) => Ok(Some(year)),
@@ -92,37 +107,31 @@ fn parse_year(s: &str) -> Result<Option<u16>, BirthdayError> {
 }
 
 impl FromStr for Birthday {
-    type Err = BirthdayError;
+    type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let mut iter = s.split_ascii_whitespace();
 
-        let year_str = iter
-            .next()
-            .ok_or(BirthdayError::InvalidYear("missing".to_string()))?;
+        let year_str = iter.next().ok_or(ParseError::MissingYear)?;
         let year = parse_year(year_str)?;
 
-        let month_str = iter
-            .next()
-            .ok_or(BirthdayError::InvalidMonth("missing".to_string()))?;
+        let month_str = iter.next().ok_or(ParseError::MissingMonth)?;
         let month = month_str
             .parse::<u8>()
-            .map_err(|_| BirthdayError::InvalidMonth(month_str.to_string()))?;
+            .map_err(|_| ParseError::InvalidMonth(month_str.to_string()))?;
 
         if month < MIN_MONTH || month > MAX_MONTH {
-            return Err(BirthdayError::MonthOutOfRange(month));
+            return Err(ParseError::MonthOutOfRange(month));
         }
 
-        let day_str = iter
-            .next()
-            .ok_or(BirthdayError::InvalidDay("missing".to_string()))?;
+        let day_str = iter.next().ok_or(ParseError::MissingDay)?;
         let day = day_str
             .parse::<u8>()
-            .map_err(|_| BirthdayError::InvalidDay(day_str.to_string()))?;
+            .map_err(|_| ParseError::InvalidDay(day_str.to_string()))?;
 
         let validation_year = year.map_or(ANY_LEAP_YEAR, i32::from);
         if NaiveDate::from_ymd_opt(validation_year, month.into(), day.into()).is_none() {
-            return Err(BirthdayError::NoSuchDate(format!(
+            return Err(ParseError::NoSuchDate(format!(
                 "{}-{month:02}-{day:02}",
                 format_year(year)
             )));
@@ -130,7 +139,7 @@ impl FromStr for Birthday {
 
         let name: String = iter.collect::<Vec<_>>().join(" ");
         if name.is_empty() {
-            return Err(BirthdayError::MissingName);
+            return Err(ParseError::MissingName);
         }
 
         Ok(Birthday {
@@ -287,7 +296,7 @@ mod tests {
 #[error("line {line_number}: {error}")]
 struct InvalidLine {
     line_number: usize,
-    error: BirthdayError,
+    error: ParseError,
 }
 
 #[derive(Debug, Default)]
@@ -298,7 +307,7 @@ struct BirthdayList {
 
 /// Parses one birthday per line, skipping blank lines and `#` comments.
 /// Lines that fail to parse are collected instead of aborting the whole list.
-fn parse_birthdays(reader: impl BufRead) -> Result<BirthdayList, BirthdayError> {
+fn parse_birthdays(reader: impl BufRead) -> io::Result<BirthdayList> {
     let mut list = BirthdayList::default();
     for (index, line) in reader.lines().enumerate() {
         let line = line?;
@@ -317,17 +326,14 @@ fn parse_birthdays(reader: impl BufRead) -> Result<BirthdayList, BirthdayError> 
     Ok(list)
 }
 
-fn read_birthdays() -> Result<BirthdayList, BirthdayError> {
-    let filename = home::home_dir()
-        .ok_or_else(|| {
-            BirthdayError::Io(io::Error::new(
-                io::ErrorKind::NotFound,
-                "Home directory not found",
-            ))
-        })?
+fn read_birthdays() -> Result<BirthdayList, ReadError> {
+    let path = home::home_dir()
+        .ok_or(ReadError::NoHomeDir)?
         .join("birthdays");
 
-    parse_birthdays(BufReader::new(File::open(filename)?))
+    File::open(&path)
+        .and_then(|file| parse_birthdays(BufReader::new(file)))
+        .map_err(|source| ReadError::Io { path, source })
 }
 
 enum Row<'a> {
