@@ -16,8 +16,8 @@ enum BirthdayError {
     InvalidDay(String),
     #[error("Month must be between 1 and 12, got: {0}")]
     MonthOutOfRange(u8),
-    #[error("Day must be between 1 and 31, got: {0}")]
-    DayOutOfRange(u8),
+    #[error("No such date: {0}")]
+    NoSuchDate(String),
     #[error("Missing name")]
     MissingName,
     #[error("IO error: {0}")]
@@ -35,8 +35,8 @@ const MIN_YEAR: u16 = 1900;
 const MAX_YEAR: u16 = 2100;
 const MIN_MONTH: u8 = 1;
 const MAX_MONTH: u8 = 12;
-const MIN_DAY: u8 = 1;
-const MAX_DAY: u8 = 31;
+/// Used to validate dates without a known year, so that February 29 is accepted.
+const ANY_LEAP_YEAR: i32 = 2000;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Birthday {
@@ -62,6 +62,13 @@ impl Ord for Birthday {
 impl PartialOrd for Birthday {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
+    }
+}
+
+fn format_year(year: Option<u16>) -> String {
+    match year {
+        Some(year) => format!("{year:04}"),
+        None => UNKNOWN_YEAR.to_string(),
     }
 }
 
@@ -113,8 +120,12 @@ impl FromStr for Birthday {
             .parse::<u8>()
             .map_err(|_| BirthdayError::InvalidDay(day_str.to_string()))?;
 
-        if day < MIN_DAY || day > MAX_DAY {
-            return Err(BirthdayError::DayOutOfRange(day));
+        let validation_year = year.map_or(ANY_LEAP_YEAR, i32::from);
+        if NaiveDate::from_ymd_opt(validation_year, month.into(), day.into()).is_none() {
+            return Err(BirthdayError::NoSuchDate(format!(
+                "{}-{month:02}-{day:02}",
+                format_year(year)
+            )));
         }
 
         let name: String = iter.collect::<Vec<_>>().join(" ");
@@ -150,14 +161,13 @@ impl Birthday {
             None => String::new(),
         };
 
-        let year_display = match self.year {
-            Some(y) => format!("{:04}", y),
-            None => UNKNOWN_YEAR.to_string(),
-        };
-
         format!(
             "{}-{:02}-{:02} {}{}",
-            year_display, self.month, self.day, self.name, age,
+            format_year(self.year),
+            self.month,
+            self.day,
+            self.name,
+            age,
         )
     }
 }
@@ -188,6 +198,16 @@ mod tests {
         assert!("1990 13 31 John Doe".parse::<Birthday>().is_err());
         assert!("1990 01 32 John Doe".parse::<Birthday>().is_err());
         assert!("1990 01 01".parse::<Birthday>().is_err());
+        assert!("1990 01 00 John Doe".parse::<Birthday>().is_err());
+    }
+
+    #[test]
+    fn it_rejects_nonexistent_dates() {
+        assert!("1990 02 31 John Doe".parse::<Birthday>().is_err());
+        assert!("1990 04 31 John Doe".parse::<Birthday>().is_err());
+        assert!("1990 02 29 John Doe".parse::<Birthday>().is_err());
+        assert!("1992 02 29 John Doe".parse::<Birthday>().is_ok());
+        assert!("???? 02 29 John Doe".parse::<Birthday>().is_ok());
     }
 
     #[test]
