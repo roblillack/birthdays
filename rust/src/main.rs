@@ -1,5 +1,5 @@
 use chrono::{Datelike, Local, NaiveDate};
-use std::cmp::{max, min, Ordering, Reverse};
+use std::cmp::{Ordering, Reverse};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, IsTerminal};
@@ -287,6 +287,55 @@ mod tests {
         assert_eq!(list.invalid_lines[0].line_number, 4);
     }
 
+    fn window(len: usize, today_index: usize) -> Vec<(usize, i32)> {
+        visible_rows(len, today_index).collect()
+    }
+
+    #[test]
+    fn it_shows_three_rows_before_and_six_after_today() {
+        assert_eq!(window(20, 10), (7..=16).map(|i| (i, 0)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn it_wraps_around_the_year_end() {
+        assert_eq!(
+            window(20, 1),
+            [
+                (18, -1),
+                (19, -1),
+                (0, 0),
+                (1, 0),
+                (2, 0),
+                (3, 0),
+                (4, 0),
+                (5, 0),
+                (6, 0),
+                (7, 0)
+            ]
+        );
+        assert_eq!(
+            window(20, 18),
+            [
+                (15, 0),
+                (16, 0),
+                (17, 0),
+                (18, 0),
+                (19, 0),
+                (0, 1),
+                (1, 1),
+                (2, 1),
+                (3, 1),
+                (4, 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn it_handles_short_lists() {
+        assert_eq!(window(1, 0), [(0, 0)]);
+        assert_eq!(window(3, 1), [(2, -1), (0, 0), (1, 0), (2, 0), (0, 1)]);
+    }
+
     #[test]
     fn it_skips_calculating_age_for_entries_without_years() {
         let birthday: Birthday = "???? 12 24 Jesus Christ".parse().unwrap();
@@ -342,6 +391,28 @@ fn read_birthdays() -> Result<BirthdayList, ReadError> {
 enum Row<'a> {
     Today,
     Birthday(&'a Birthday),
+}
+
+const ROWS_BEFORE_TODAY: usize = 3;
+const ROWS_AFTER_TODAY: usize = 6;
+
+/// The rows to show around `today_index` in a list of `len` rows, wrapping
+/// around the year end. Yields `(row index, year offset)`, where the offset
+/// is -1 for rows shown as last year's and 1 for next year's. Short lists
+/// show each row at most once on either side of today.
+fn visible_rows(len: usize, today_index: usize) -> impl Iterator<Item = (usize, i32)> {
+    let before = ROWS_BEFORE_TODAY.min(len - 1);
+    let after = ROWS_AFTER_TODAY.min(len - 1);
+    (0..=before + after).map(move |offset| {
+        // Shifted by `len` so that rows from last year don't go negative.
+        let i = today_index + len - before + offset;
+        let year_offset = match i / len {
+            0 => -1,
+            1 => 0,
+            _ => 1,
+        };
+        (i % len, year_offset)
+    })
 }
 
 /// ANSI escape sequences, empty when the output is not a terminal.
@@ -409,21 +480,12 @@ fn main() -> ExitCode {
     let mut rows: Vec<Row> = birthdays.iter().map(Row::Birthday).collect();
     rows.insert(pos, Row::Today);
 
-    let pos = pos as i32;
-    let len = rows.len() as i32;
-    let begin = max(pos - len + 1, pos - 3);
-    let end = min(pos + len, pos + 7);
-
-    for i in begin..end {
-        let (idx, year) = match i {
-            i if i < 0 => (len + i, now.year() - 1),
-            i if i >= len => (i - len, now.year() + 1),
-            _ => (i, now.year()),
-        };
-        if idx == 0 && i > begin {
+    for (n, (idx, year_offset)) in visible_rows(rows.len(), pos).enumerate() {
+        if idx == 0 && n > 0 {
             println!("----------");
         }
-        match rows[idx as usize] {
+        let year = now.year() + year_offset;
+        match rows[idx] {
             Row::Today => println!("{}", format_today_marker(now, &style)),
             Row::Birthday(birthday) => {
                 let line = birthday.format_for_year(year);
