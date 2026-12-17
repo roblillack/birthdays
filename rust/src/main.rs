@@ -1,5 +1,5 @@
 use chrono::{Datelike, Local};
-use std::cmp::{max, min};
+use std::cmp::{max, min, Ordering, Reverse};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, BufRead};
@@ -25,7 +25,8 @@ enum BirthdayError {
     Io(#[from] io::Error),
 }
 
-const TODAY_MARKER: &str = "\x1b[1m*** TODAY ***";
+const TODAY_MARKER: &str = "*** TODAY ***";
+const BOLD: &str = "\x1b[1m";
 const HIGHLIGHT_START: &str = "\x1b[7m";
 const HIGHLIGHT_END: &str = "\x1b[m";
 const UNKNOWN_YEAR: &str = "xxxx";
@@ -34,12 +35,31 @@ const MAX_MONTH: u8 = 12;
 const MIN_DAY: u8 = 1;
 const MAX_DAY: u8 = 31;
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, PartialEq, Eq)]
 struct Birthday {
     month: u8,
     day: u8,
     year: Option<u16>,
     name: String,
+}
+
+/// Chronological within the year. On the same day the youngest person comes
+/// first, and entries without a known year come last.
+impl Ord for Birthday {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.month, self.day, Reverse(self.year), &self.name).cmp(&(
+            other.month,
+            other.day,
+            Reverse(other.year),
+            &other.name,
+        ))
+    }
+}
+
+impl PartialOrd for Birthday {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl FromStr for Birthday {
@@ -98,25 +118,14 @@ impl FromStr for Birthday {
 }
 
 impl Birthday {
-    fn today() -> Self {
-        let now = Local::now().naive_local().date();
-        Birthday {
-            name: TODAY_MARKER.to_string(),
-            year: Some(now.year() as u16),
-            month: now.month() as u8,
-            day: now.day() as u8,
-        }
-    }
-
     fn format_for_year(&self, year: i32) -> String {
         let now = Local::now().naive_local().date();
 
-        let birth_year = self.year.unwrap_or_default();
-        let is_today = now.year() as u16 == birth_year
-            && now.month() as u8 == self.month
-            && now.day() as u8 == self.day;
+        let is_today =
+            year == now.year() && now.month() as u8 == self.month && now.day() as u8 == self.day;
 
-        let age = if birth_year != 0 && !is_today {
+        let birth_year = self.year.unwrap_or_default();
+        let age = if birth_year != 0 {
             format!(" ({})", year as u16 - birth_year)
         } else {
             String::new()
@@ -190,6 +199,22 @@ mod tests {
     }
 
     #[test]
+    fn it_sorts_same_day_youngest_first_and_unknown_years_last() {
+        let mut birthdays: Vec<Birthday> = [
+            "???? 12 24 Unknown",
+            "1980 12 24 Older",
+            "1990 12 24 Younger",
+            "2000 01 01 January",
+        ]
+        .iter()
+        .map(|line| line.parse().unwrap())
+        .collect();
+        birthdays.sort();
+        let names: Vec<&str> = birthdays.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["January", "Younger", "Older", "Unknown"]);
+    }
+
+    #[test]
     fn it_skips_calculating_age_for_entries_without_years() {
         let birthday: Birthday = "???? 12 24 Jesus Christ".parse().unwrap();
         assert_eq!(birthday.format_for_year(2023), "xxxx-12-24 Jesus Christ");
@@ -211,6 +236,18 @@ fn read_birthdays() -> Result<Vec<Birthday>, BirthdayError> {
         .collect()
 }
 
+enum Row<'a> {
+    Today,
+    Birthday(&'a Birthday),
+}
+
+fn format_today_marker(today: chrono::NaiveDate) -> String {
+    format!(
+        "{HIGHLIGHT_START}{} {BOLD}{TODAY_MARKER}{HIGHLIGHT_END}",
+        today.format("%Y-%m-%d")
+    )
+}
+
 fn main() {
     let mut birthdays = match read_birthdays() {
         Ok(birthdays) => birthdays,
@@ -220,12 +257,17 @@ fn main() {
         }
     };
 
-    birthdays.push(Birthday::today());
+    let now = Local::now().naive_local().date();
     birthdays.sort();
 
-    let pos = birthdays.binary_search(&Birthday::today()).unwrap() as i32;
-    let len = birthdays.len() as i32;
-    let now = Local::now().naive_local().date();
+    // Today's birthdays are listed right after the marker.
+    let pos = birthdays
+        .partition_point(|b| (u32::from(b.month), u32::from(b.day)) < (now.month(), now.day()));
+    let mut rows: Vec<Row> = birthdays.iter().map(Row::Birthday).collect();
+    rows.insert(pos, Row::Today);
+
+    let pos = pos as i32;
+    let len = rows.len() as i32;
     let begin = max(pos - len + 1, pos - 3);
     let end = min(pos + len, pos + 7);
 
@@ -238,7 +280,10 @@ fn main() {
         if idx == 0 && i > begin {
             println!("----------");
         }
-        println!("{}", birthdays[idx as usize].format_for_year(year));
+        match rows[idx as usize] {
+            Row::Today => println!("{}", format_today_marker(now)),
+            Row::Birthday(birthday) => println!("{}", birthday.format_for_year(year)),
+        }
     }
 }
 
