@@ -2,7 +2,7 @@ use chrono::{Datelike, Local, NaiveDate};
 use std::cmp::{max, min, Ordering, Reverse};
 use std::fmt;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, IsTerminal};
 use std::path::PathBuf;
 use std::str::FromStr;
 use thiserror::Error;
@@ -40,9 +40,6 @@ enum ReadError {
 }
 
 const TODAY_MARKER: &str = "*** TODAY ***";
-const BOLD: &str = "\x1b[1m";
-const HIGHLIGHT_START: &str = "\x1b[7m";
-const HIGHLIGHT_END: &str = "\x1b[m";
 const UNKNOWN_YEAR: &str = "xxxx";
 /// Characters that stand for unknown digits of the year, e.g. `????`, `19xx` or `-`.
 const UNKNOWN_YEAR_CHARS: &[char] = &['?', 'x', 'X', '-'];
@@ -346,10 +343,38 @@ enum Row<'a> {
     Birthday(&'a Birthday),
 }
 
-fn format_today_marker(today: NaiveDate) -> String {
+/// ANSI escape sequences, empty when the output is not a terminal.
+struct Style {
+    highlight: &'static str,
+    bold: &'static str,
+    reset: &'static str,
+}
+
+impl Style {
+    fn for_stdout() -> Self {
+        if io::stdout().is_terminal() {
+            Style {
+                highlight: "\x1b[7m",
+                bold: "\x1b[1m",
+                reset: "\x1b[m",
+            }
+        } else {
+            Style {
+                highlight: "",
+                bold: "",
+                reset: "",
+            }
+        }
+    }
+}
+
+fn format_today_marker(today: NaiveDate, style: &Style) -> String {
     format!(
-        "{HIGHLIGHT_START}{} {BOLD}{TODAY_MARKER}{HIGHLIGHT_END}",
-        today.format("%Y-%m-%d")
+        "{}{} {}{TODAY_MARKER}{}",
+        style.highlight,
+        today.format("%Y-%m-%d"),
+        style.bold,
+        style.reset
     )
 }
 
@@ -368,6 +393,7 @@ fn main() {
     };
 
     let now = Local::now().naive_local().date();
+    let style = Style::for_stdout();
     birthdays.sort();
 
     // Today's birthdays are listed right after the marker.
@@ -391,11 +417,11 @@ fn main() {
             println!("----------");
         }
         match rows[idx as usize] {
-            Row::Today => println!("{}", format_today_marker(now)),
+            Row::Today => println!("{}", format_today_marker(now, &style)),
             Row::Birthday(birthday) => {
                 let line = birthday.format_for_year(year);
                 if year == now.year() && birthday.is_on(now) {
-                    println!("{HIGHLIGHT_START}{line}{HIGHLIGHT_END}");
+                    println!("{}{line}{}", style.highlight, style.reset);
                 } else {
                     println!("{line}");
                 }
