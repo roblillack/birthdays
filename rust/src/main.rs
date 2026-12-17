@@ -18,7 +18,7 @@ enum ParseError {
     MissingMonth,
     #[error("Invalid month: {0}")]
     InvalidMonth(String),
-    #[error("Month must be between 1 and 12, got: {0}")]
+    #[error("Month must be between {MIN_MONTH} and {MAX_MONTH}, got: {0}")]
     MonthOutOfRange(u8),
     #[error("Missing day")]
     MissingDay,
@@ -120,7 +120,7 @@ impl FromStr for Birthday {
             .parse::<u8>()
             .map_err(|_| ParseError::InvalidMonth(month_str.to_string()))?;
 
-        if month < MIN_MONTH || month > MAX_MONTH {
+        if !(MIN_MONTH..=MAX_MONTH).contains(&month) {
             return Err(ParseError::MonthOutOfRange(month));
         }
 
