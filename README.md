@@ -12,7 +12,7 @@ $ birthdays
 xxxx-01-01 Max Mustermann
 ```
 
-Install with `cargo install --git https://github.com/roblillack/birthdays`.
+Install with `cargo install birthdays`.
 
 ## File format
 
@@ -27,7 +27,12 @@ lines starting with `#` are ignored.
 ???? 01 01 Max Mustermann
 ```
 
-The parser is also available as a library: `birthdays::read_birthdays()`.
+The parser is also available as a library (`cargo add birthdays`); see
+[the docs](https://docs.rs/birthdays) for `birthdays::read_birthdays()` and friends.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
 
 ## History
 

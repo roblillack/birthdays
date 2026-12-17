@@ -2,11 +2,14 @@
 name = "birthdays"
 version = "0.1.0"
 edition = "2021"
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+description = "Shows upcoming and recent birthdays from a plain text file in the terminal"
+license = "MIT"
+repository = "https://github.com/roblillack/birthdays"
+readme = "README.md"
+keywords = ["birthday", "birthdays", "calendar", "reminder", "cli"]
+categories = ["command-line-utilities", "date-and-time"]
 
 [dependencies]
 home = "0.5.9"
 chrono = { version = "0.4.38" }
 thiserror = "2.0.12"
-
