@@ -118,17 +118,22 @@ impl FromStr for Birthday {
 }
 
 impl Birthday {
+    /// The age this person turns in `year`, if the birth year is known and
+    /// not after `year`.
+    fn age_in(&self, year: i32) -> Option<i32> {
+        let birth_year = i32::from(self.year?);
+        (birth_year <= year).then(|| year - birth_year)
+    }
+
     fn format_for_year(&self, year: i32) -> String {
         let now = Local::now().naive_local().date();
 
         let is_today =
             year == now.year() && now.month() as u8 == self.month && now.day() as u8 == self.day;
 
-        let birth_year = self.year.unwrap_or_default();
-        let age = if birth_year != 0 {
-            format!(" ({})", year as u16 - birth_year)
-        } else {
-            String::new()
+        let age = match self.age_in(year) {
+            Some(age) => format!(" ({age})"),
+            None => String::new(),
         };
 
         let year_display = match self.year {
@@ -212,6 +217,14 @@ mod tests {
         birthdays.sort();
         let names: Vec<&str> = birthdays.iter().map(|b| b.name.as_str()).collect();
         assert_eq!(names, ["January", "Younger", "Older", "Unknown"]);
+    }
+
+    #[test]
+    fn it_skips_age_for_birth_years_in_the_future() {
+        let birthday: Birthday = "2030 12 20 Future Baby".parse().unwrap();
+        assert_eq!(birthday.age_in(2030), Some(0));
+        assert_eq!(birthday.age_in(2026), None);
+        assert_eq!(birthday.format_for_year(2026), "2030-12-20 Future Baby");
     }
 
     #[test]
