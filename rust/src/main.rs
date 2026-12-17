@@ -185,6 +185,164 @@ impl fmt::Display for Birthday {
     }
 }
 
+/// A line of the birthday file that could not be parsed.
+#[derive(Error, Debug)]
+#[error("line {line_number}: {error}")]
+struct InvalidLine {
+    line_number: usize,
+    error: ParseError,
+}
+
+#[derive(Debug, Default)]
+struct BirthdayList {
+    birthdays: Vec<Birthday>,
+    invalid_lines: Vec<InvalidLine>,
+}
+
+/// Parses one birthday per line, skipping blank lines and `#` comments.
+/// Lines that fail to parse are collected instead of aborting the whole list.
+fn parse_birthdays(reader: impl BufRead) -> io::Result<BirthdayList> {
+    let mut list = BirthdayList::default();
+    for (index, line) in reader.lines().enumerate() {
+        let line = line?;
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        match line.parse() {
+            Ok(birthday) => list.birthdays.push(birthday),
+            Err(error) => list.invalid_lines.push(InvalidLine {
+                line_number: index + 1,
+                error,
+            }),
+        }
+    }
+    Ok(list)
+}
+
+fn read_birthdays() -> Result<BirthdayList, ReadError> {
+    let path = home::home_dir()
+        .ok_or(ReadError::NoHomeDir)?
+        .join("birthdays");
+
+    File::open(&path)
+        .and_then(|file| parse_birthdays(BufReader::new(file)))
+        .map_err(|source| ReadError::Io { path, source })
+}
+
+enum Row<'a> {
+    Today,
+    Birthday(&'a Birthday),
+}
+
+const ROWS_BEFORE_TODAY: usize = 3;
+const ROWS_AFTER_TODAY: usize = 6;
+
+/// The rows to show around `today_index` in a list of `len` rows, wrapping
+/// around the year end. Yields `(row index, year offset)`, where the offset
+/// is -1 for rows shown as last year's and 1 for next year's. Short lists
+/// show each row at most once on either side of today.
+fn visible_rows(len: usize, today_index: usize) -> impl Iterator<Item = (usize, i32)> {
+    let before = ROWS_BEFORE_TODAY.min(len - 1);
+    let after = ROWS_AFTER_TODAY.min(len - 1);
+    (0..=before + after).map(move |offset| {
+        // Shifted by `len` so that rows from last year don't go negative.
+        let i = today_index + len - before + offset;
+        let year_offset = match i / len {
+            0 => -1,
+            1 => 0,
+            _ => 1,
+        };
+        (i % len, year_offset)
+    })
+}
+
+/// ANSI escape sequences, empty when the output is not a terminal.
+struct Style {
+    highlight: &'static str,
+    bold: &'static str,
+    reset: &'static str,
+}
+
+impl Style {
+    fn for_stdout() -> Self {
+        if io::stdout().is_terminal() {
+            Style {
+                highlight: "\x1b[7m",
+                bold: "\x1b[1m",
+                reset: "\x1b[m",
+            }
+        } else {
+            Style {
+                highlight: "",
+                bold: "",
+                reset: "",
+            }
+        }
+    }
+}
+
+fn format_today_marker(today: NaiveDate, style: &Style) -> String {
+    format!(
+        "{}{} {}{TODAY_MARKER}{}",
+        style.highlight,
+        today.format("%Y-%m-%d"),
+        style.bold,
+        style.reset
+    )
+}
+
+/// Prints the birthday list around today. Problems with the birthday file
+/// are reported on stderr and make the exit status non-zero, but the list is
+/// still shown as far as possible.
+fn main() -> ExitCode {
+    let mut exit_code = ExitCode::SUCCESS;
+    let mut birthdays = match read_birthdays() {
+        Ok(list) => {
+            for invalid in &list.invalid_lines {
+                eprintln!("Skipping invalid entry in birthday file, {invalid}");
+                exit_code = ExitCode::FAILURE;
+            }
+            list.birthdays
+        }
+        Err(e) => {
+            eprintln!("Error reading birthdays: {e}");
+            exit_code = ExitCode::FAILURE;
+            Vec::new()
+        }
+    };
+
+    let now = Local::now().date_naive();
+    let style = Style::for_stdout();
+    birthdays.sort();
+
+    // Today's birthdays are listed right after the marker.
+    let pos = birthdays
+        .partition_point(|b| (u32::from(b.month), u32::from(b.day)) < (now.month(), now.day()));
+    let mut rows: Vec<Row> = birthdays.iter().map(Row::Birthday).collect();
+    rows.insert(pos, Row::Today);
+
+    for (n, (idx, year_offset)) in visible_rows(rows.len(), pos).enumerate() {
+        if idx == 0 && n > 0 {
+            println!("----------");
+        }
+        let year = now.year() + year_offset;
+        match rows[idx] {
+            Row::Today => println!("{}", format_today_marker(now, &style)),
+            Row::Birthday(birthday) => {
+                let line = birthday.format_for_year(year);
+                if year == now.year() && birthday.is_on(now) {
+                    println!("{}{line}{}", style.highlight, style.reset);
+                } else {
+                    println!("{line}");
+                }
+            }
+        }
+    }
+
+    exit_code
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,162 +499,4 @@ mod tests {
         let birthday: Birthday = "???? 12 24 Jesus Christ".parse().unwrap();
         assert_eq!(birthday.format_for_year(2023), "xxxx-12-24 Jesus Christ");
     }
-}
-
-/// A line of the birthday file that could not be parsed.
-#[derive(Error, Debug)]
-#[error("line {line_number}: {error}")]
-struct InvalidLine {
-    line_number: usize,
-    error: ParseError,
-}
-
-#[derive(Debug, Default)]
-struct BirthdayList {
-    birthdays: Vec<Birthday>,
-    invalid_lines: Vec<InvalidLine>,
-}
-
-/// Parses one birthday per line, skipping blank lines and `#` comments.
-/// Lines that fail to parse are collected instead of aborting the whole list.
-fn parse_birthdays(reader: impl BufRead) -> io::Result<BirthdayList> {
-    let mut list = BirthdayList::default();
-    for (index, line) in reader.lines().enumerate() {
-        let line = line?;
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        match line.parse() {
-            Ok(birthday) => list.birthdays.push(birthday),
-            Err(error) => list.invalid_lines.push(InvalidLine {
-                line_number: index + 1,
-                error,
-            }),
-        }
-    }
-    Ok(list)
-}
-
-fn read_birthdays() -> Result<BirthdayList, ReadError> {
-    let path = home::home_dir()
-        .ok_or(ReadError::NoHomeDir)?
-        .join("birthdays");
-
-    File::open(&path)
-        .and_then(|file| parse_birthdays(BufReader::new(file)))
-        .map_err(|source| ReadError::Io { path, source })
-}
-
-enum Row<'a> {
-    Today,
-    Birthday(&'a Birthday),
-}
-
-const ROWS_BEFORE_TODAY: usize = 3;
-const ROWS_AFTER_TODAY: usize = 6;
-
-/// The rows to show around `today_index` in a list of `len` rows, wrapping
-/// around the year end. Yields `(row index, year offset)`, where the offset
-/// is -1 for rows shown as last year's and 1 for next year's. Short lists
-/// show each row at most once on either side of today.
-fn visible_rows(len: usize, today_index: usize) -> impl Iterator<Item = (usize, i32)> {
-    let before = ROWS_BEFORE_TODAY.min(len - 1);
-    let after = ROWS_AFTER_TODAY.min(len - 1);
-    (0..=before + after).map(move |offset| {
-        // Shifted by `len` so that rows from last year don't go negative.
-        let i = today_index + len - before + offset;
-        let year_offset = match i / len {
-            0 => -1,
-            1 => 0,
-            _ => 1,
-        };
-        (i % len, year_offset)
-    })
-}
-
-/// ANSI escape sequences, empty when the output is not a terminal.
-struct Style {
-    highlight: &'static str,
-    bold: &'static str,
-    reset: &'static str,
-}
-
-impl Style {
-    fn for_stdout() -> Self {
-        if io::stdout().is_terminal() {
-            Style {
-                highlight: "\x1b[7m",
-                bold: "\x1b[1m",
-                reset: "\x1b[m",
-            }
-        } else {
-            Style {
-                highlight: "",
-                bold: "",
-                reset: "",
-            }
-        }
-    }
-}
-
-fn format_today_marker(today: NaiveDate, style: &Style) -> String {
-    format!(
-        "{}{} {}{TODAY_MARKER}{}",
-        style.highlight,
-        today.format("%Y-%m-%d"),
-        style.bold,
-        style.reset
-    )
-}
-
-/// Prints the birthday list around today. Problems with the birthday file
-/// are reported on stderr and make the exit status non-zero, but the list is
-/// still shown as far as possible.
-fn main() -> ExitCode {
-    let mut exit_code = ExitCode::SUCCESS;
-    let mut birthdays = match read_birthdays() {
-        Ok(list) => {
-            for invalid in &list.invalid_lines {
-                eprintln!("Skipping invalid entry in birthday file, {invalid}");
-                exit_code = ExitCode::FAILURE;
-            }
-            list.birthdays
-        }
-        Err(e) => {
-            eprintln!("Error reading birthdays: {e}");
-            exit_code = ExitCode::FAILURE;
-            Vec::new()
-        }
-    };
-
-    let now = Local::now().naive_local().date();
-    let style = Style::for_stdout();
-    birthdays.sort();
-
-    // Today's birthdays are listed right after the marker.
-    let pos = birthdays
-        .partition_point(|b| (u32::from(b.month), u32::from(b.day)) < (now.month(), now.day()));
-    let mut rows: Vec<Row> = birthdays.iter().map(Row::Birthday).collect();
-    rows.insert(pos, Row::Today);
-
-    for (n, (idx, year_offset)) in visible_rows(rows.len(), pos).enumerate() {
-        if idx == 0 && n > 0 {
-            println!("----------");
-        }
-        let year = now.year() + year_offset;
-        match rows[idx] {
-            Row::Today => println!("{}", format_today_marker(now, &style)),
-            Row::Birthday(birthday) => {
-                let line = birthday.format_for_year(year);
-                if year == now.year() && birthday.is_on(now) {
-                    println!("{}{line}{}", style.highlight, style.reset);
-                } else {
-                    println!("{line}");
-                }
-            }
-        }
-    }
-
-    exit_code
 }
