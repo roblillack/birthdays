@@ -1,4 +1,4 @@
-use chrono::{Datelike, Local};
+use chrono::{Datelike, Local, NaiveDate};
 use std::cmp::{max, min, Ordering, Reverse};
 use std::fmt;
 use std::fs::File;
@@ -124,12 +124,12 @@ impl Birthday {
         (birth_year <= year).then(|| year - birth_year)
     }
 
+    /// Whether the birthday falls on the month and day of `date`.
+    fn is_on(&self, date: NaiveDate) -> bool {
+        u32::from(self.month) == date.month() && u32::from(self.day) == date.day()
+    }
+
     fn format_for_year(&self, year: i32) -> String {
-        let now = Local::now().naive_local().date();
-
-        let is_today =
-            year == now.year() && now.month() as u8 == self.month && now.day() as u8 == self.day;
-
         let age = match self.age_in(year) {
             Some(age) => format!(" ({age})"),
             None => String::new(),
@@ -141,14 +141,8 @@ impl Birthday {
         };
 
         format!(
-            "{}{}-{:02}-{:02} {}{}{}",
-            if is_today { HIGHLIGHT_START } else { "" },
-            year_display,
-            self.month,
-            self.day,
-            self.name,
-            age,
-            if is_today { HIGHLIGHT_END } else { "" }
+            "{}-{:02}-{:02} {}{}",
+            year_display, self.month, self.day, self.name, age,
         )
     }
 }
@@ -297,7 +291,7 @@ enum Row<'a> {
     Birthday(&'a Birthday),
 }
 
-fn format_today_marker(today: chrono::NaiveDate) -> String {
+fn format_today_marker(today: NaiveDate) -> String {
     format!(
         "{HIGHLIGHT_START}{} {BOLD}{TODAY_MARKER}{HIGHLIGHT_END}",
         today.format("%Y-%m-%d")
@@ -343,7 +337,14 @@ fn main() {
         }
         match rows[idx as usize] {
             Row::Today => println!("{}", format_today_marker(now)),
-            Row::Birthday(birthday) => println!("{}", birthday.format_for_year(year)),
+            Row::Birthday(birthday) => {
+                let line = birthday.format_for_year(year);
+                if year == now.year() && birthday.is_on(now) {
+                    println!("{HIGHLIGHT_START}{line}{HIGHLIGHT_END}");
+                } else {
+                    println!("{line}");
+                }
+            }
         }
     }
 }
