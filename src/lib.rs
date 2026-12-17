@@ -29,6 +29,7 @@ use thiserror::Error;
 
 /// Why a line of the birthday file could not be parsed.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum ParseError {
     #[error("Missing year")]
     MissingYear,
@@ -52,6 +53,7 @@ pub enum ParseError {
 
 /// Why the birthday file could not be read.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum ReadError {
     #[error("Home directory not found")]
     NoHomeDir,
