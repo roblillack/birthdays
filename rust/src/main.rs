@@ -4,6 +4,7 @@ use std::fmt;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, IsTerminal};
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::str::FromStr;
 use thiserror::Error;
 
@@ -378,16 +379,22 @@ fn format_today_marker(today: NaiveDate, style: &Style) -> String {
     )
 }
 
-fn main() {
+/// Prints the birthday list around today. Problems with the birthday file
+/// are reported on stderr and make the exit status non-zero, but the list is
+/// still shown as far as possible.
+fn main() -> ExitCode {
+    let mut exit_code = ExitCode::SUCCESS;
     let mut birthdays = match read_birthdays() {
         Ok(list) => {
             for invalid in &list.invalid_lines {
                 eprintln!("Skipping invalid entry in birthday file, {invalid}");
+                exit_code = ExitCode::FAILURE;
             }
             list.birthdays
         }
         Err(e) => {
-            eprintln!("Error reading birthdays: {}", e);
+            eprintln!("Error reading birthdays: {e}");
+            exit_code = ExitCode::FAILURE;
             Vec::new()
         }
     };
@@ -428,4 +435,6 @@ fn main() {
             }
         }
     }
+
+    exit_code
 }
